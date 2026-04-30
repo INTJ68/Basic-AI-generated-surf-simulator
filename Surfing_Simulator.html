@@ -1,0 +1,551 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head><base href="https://d16ilfvy4mv02r.cloudfront.net/workspaces/2eCNO6nKa4MYFONF9G4C5nOfl7pjD82F/962512e4-83d6-42ea-8efa-ba7108dd462e/files/">
+<meta charset="UTF-8">
+<title>Surfing Simulator 🏄</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #1a1a2e; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: 'Arial', sans-serif; overflow: hidden; }
+  canvas { border: 3px solid #00d4ff; border-radius: 8px; box-shadow: 0 0 30px #00d4ff55; }
+  #ui { color: #fff; text-align: center; margin-bottom: 10px; }
+  #ui h1 { font-size: 2rem; color: #00d4ff; text-shadow: 0 0 10px #00d4ff; }
+  #ui p { font-size: 0.85rem; color: #aaa; margin-top: 4px; }
+  #controls { color: #ccc; font-size: 0.75rem; margin-top: 8px; display: flex; gap: 20px; }
+  .key { background: #ffffff22; border: 1px solid #ffffff44; border-radius: 4px; padding: 2px 8px; font-weight: bold; color: #00d4ff; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <h1>🌊 Surf Simulator</h1>
+  <p>Ride the waves, pull off tricks, and survive as long as you can!</p>
+  <div id="controls">
+    <span><span class="key">←→</span> Steer</span>
+    <span><span class="key">↑</span> Speed Boost</span>
+    <span><span class="key">↓</span> Brake</span>
+    <span><span class="key">Z</span> Trick (on wave crest)</span>
+    <span><span class="key">SPACE</span> Jump</span>
+  </div>
+</div>
+<canvas id="gameCanvas" width="800" height="480"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// Game state
+let score = 0;
+let combo = 0;
+let lives = 3;
+let gameOver = false;
+let gameStarted = false;
+let highScore = 0;
+let wave_time = 0;
+let particles = [];
+let tricks = ['360 Spin!', 'Air Grab!', 'Barrel Roll!', 'Tube Ride!', 'Cutback!'];
+let trickMsg = '';
+let trickTimer = 0;
+let comboTimer = 0;
+
+// Surfer
+const surfer = {
+  x: 150,
+  y: 300,
+  w: 36,
+  h: 50,
+  vy: 0,
+  vx: 0,
+  onWave: false,
+  jumping: false,
+  canTrick: false,
+  trickCooldown: 0,
+  speed: 3,
+  maxSpeed: 7
+};
+
+// Wave config
+let waveAmplitude = 55;
+let waveFrequency = 0.012;
+let waveSpeed = 1.8;
+let waveOffset = 0;
+let difficulty = 1;
+
+// Obstacles
+let obstacles = [];
+let obstacleTimer = 0;
+
+// Collectibles (stars)
+let stars = [];
+let starTimer = 0;
+
+// Keys
+const keys = {};
+document.addEventListener('keydown', e => { keys[e.key] = true; if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault(); });
+document.addEventListener('keyup', e => { keys[e.key] = false; });
+
+function getWaveY(x) {
+  return 260 + Math.sin((x * waveFrequency) + waveOffset) * waveAmplitude
+           + Math.sin((x * waveFrequency * 2.3) + waveOffset * 1.5) * (waveAmplitude * 0.3)
+           + Math.sin((x * waveFrequency * 0.5) + waveOffset * 0.7) * (waveAmplitude * 0.5);
+}
+
+function spawnObstacle() {
+  obstacles.push({
+    x: 850,
+    y: 0,
+    w: 20 + Math.random() * 20,
+    h: 20 + Math.random() * 20,
+    type: Math.random() > 0.5 ? 'rock' : 'buoy'
+  });
+}
+
+function spawnStar() {
+  let sx = 820 + Math.random() * 60;
+  let sy = getWaveY(sx) - 30 - Math.random() * 40;
+  stars.push({ x: sx, y: sy, r: 12, collected: false });
+}
+
+function spawnParticle(x, y, color) {
+  for (let i = 0; i < 8; i++) {
+    particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 5,
+      vy: -Math.random() * 4 - 1,
+      life: 40,
+      color
+    });
+  }
+}
+
+function drawBackground() {
+  // Sky gradient
+  let skyGrad = ctx.createLinearGradient(0, 0, 0, 480);
+  skyGrad.addColorStop(0, '#0d1b4b');
+  skyGrad.addColorStop(0.5, '#1a5276');
+  skyGrad.addColorStop(1, '#1e8bc3');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, 800, 480);
+
+  // Sun
+  let sunGrad = ctx.createRadialGradient(680, 80, 5, 680, 80, 55);
+  sunGrad.addColorStop(0, '#fffde7');
+  sunGrad.addColorStop(0.5, '#ffb300aa');
+  sunGrad.addColorStop(1, 'transparent');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath(); ctx.arc(680, 80, 55, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#fff9c4';
+  ctx.beginPath(); ctx.arc(680, 80, 30, 0, Math.PI*2); ctx.fill();
+
+  // Clouds
+  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  [[100,50,80,25],[300,35,60,20],[550,60,100,30]].forEach(([cx,cy,w,h]) => {
+    ctx.beginPath(); ctx.ellipse(cx, cy, w, h, 0, 0, Math.PI*2); ctx.fill();
+  });
+
+  // Deep ocean
+  let oceanGrad = ctx.createLinearGradient(0, 260, 0, 480);
+  oceanGrad.addColorStop(0, '#1565c0');
+  oceanGrad.addColorStop(1, '#0d47a1');
+  ctx.fillStyle = oceanGrad;
+  ctx.fillRect(0, 260, 800, 220);
+}
+
+function drawWave() {
+  // Wave body
+  ctx.beginPath();
+  ctx.moveTo(0, 480);
+  for (let x = 0; x <= 800; x += 4) {
+    ctx.lineTo(x, getWaveY(x));
+  }
+  ctx.lineTo(800, 480);
+  ctx.closePath();
+  let waveGrad = ctx.createLinearGradient(0, 240, 0, 480);
+  waveGrad.addColorStop(0, '#29b6f6');
+  waveGrad.addColorStop(0.3, '#0288d1');
+  waveGrad.addColorStop(1, '#01579b');
+  ctx.fillStyle = waveGrad;
+  ctx.fill();
+
+  // Wave crest highlight
+  ctx.beginPath();
+  ctx.moveTo(0, getWaveY(0));
+  for (let x = 0; x <= 800; x += 4) {
+    ctx.lineTo(x, getWaveY(x));
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Foam
+  ctx.beginPath();
+  for (let x = 0; x <= 800; x += 4) {
+    let wy = getWaveY(x);
+    ctx.moveTo(x, wy);
+    ctx.lineTo(x, wy + 8 + Math.sin(x * 0.1 + waveOffset * 2) * 4);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawSurfer() {
+  ctx.save();
+  ctx.translate(surfer.x, surfer.y);
+
+  // Surfboard
+  ctx.fillStyle = '#ff6f00';
+  ctx.beginPath();
+  ctx.ellipse(0, 18, 22, 7, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.strokeStyle = '#fff176';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Body
+  ctx.fillStyle = '#ffd54f';
+  ctx.fillRect(-7, -10, 14, 22);
+
+  // Wetsuit details
+  ctx.fillStyle = '#0d47a1';
+  ctx.fillRect(-7, -10, 14, 8);
+  ctx.fillRect(-7, 8, 14, 4);
+
+  // Head
+  ctx.fillStyle = '#ffcc80';
+  ctx.beginPath(); ctx.arc(0, -16, 9, 0, Math.PI*2); ctx.fill();
+
+  // Hair
+  ctx.fillStyle = '#5d4037';
+  ctx.beginPath(); ctx.arc(0, -22, 9, Math.PI, 0); ctx.fill();
+
+  // Arms
+  ctx.fillStyle = '#ffcc80';
+  ctx.fillRect(-18, -8, 11, 5);
+  ctx.fillRect(7, -8, 11, 5);
+
+  // Leash
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(5, 20);
+  ctx.lineTo(22, 28 + Math.sin(waveOffset * 3) * 3);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawObstacle(obs) {
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+  if (obs.type === 'rock') {
+    ctx.fillStyle = '#607d8b';
+    ctx.beginPath();
+    ctx.moveTo(0, obs.h);
+    ctx.lineTo(-obs.w, obs.h);
+    ctx.lineTo(-obs.w/2, 0);
+    ctx.lineTo(obs.w/2, -obs.h*0.2);
+    ctx.lineTo(obs.w, obs.h*0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#78909c';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  } else {
+    // buoy
+    ctx.fillStyle = '#f44336';
+    ctx.beginPath(); ctx.arc(0, 0, obs.w/2, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffeb3b';
+    ctx.fillRect(-obs.w/4, -3, obs.w/2, 6);
+    ctx.fillStyle = '#555';
+    ctx.fillRect(-2, obs.w/2, 4, 15);
+  }
+  ctx.restore();
+}
+
+function drawStar(s) {
+  if (s.collected) return;
+  ctx.save();
+  ctx.translate(s.x, s.y);
+  ctx.fillStyle = '#ffeb3b';
+  ctx.shadowColor = '#ffeb3b';
+  ctx.shadowBlur = 10;
+  // 5-pointed star
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    let angle = (i * 4 * Math.PI / 5) - Math.PI/2;
+    let ix = Math.cos(angle) * s.r;
+    let iy = Math.sin(angle) * s.r;
+    i === 0 ? ctx.moveTo(ix, iy) : ctx.lineTo(ix, iy);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawParticles() {
+  particles.forEach(p => {
+    ctx.globalAlpha = p.life / 40;
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI*2); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawHUD() {
+  // Score box
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.roundRect(10, 10, 160, 70, 8);
+  ctx.fill();
+  ctx.fillStyle = '#00d4ff';
+  ctx.font = 'bold 13px Arial';
+  ctx.fillText('SCORE', 20, 30);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 22px Arial';
+  ctx.fillText(score.toLocaleString(), 20, 55);
+
+  // Lives
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.roundRect(180, 10, 120, 45, 8);
+  ctx.fill();
+  ctx.fillStyle = '#ff4444';
+  ctx.font = '20px Arial';
+  for (let i = 0; i < lives; i++) ctx.fillText('❤️', 188 + i * 35, 38);
+
+  // Combo
+  if (combo > 1) {
+    ctx.fillStyle = `rgba(255,${200 - combo*10},0,0.9)`;
+    ctx.font = `bold ${18 + combo}px Arial`;
+    ctx.fillText(`x${combo} COMBO!`, 320, 35);
+  }
+
+  // Hi-score
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.roundRect(620, 10, 170, 45, 8);
+  ctx.fill();
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 12px Arial';
+  ctx.fillText(`BEST: ${highScore.toLocaleString()}`, 630, 38);
+
+  // Trick message
+  if (trickTimer > 0) {
+    ctx.globalAlpha = Math.min(1, trickTimer / 30);
+    ctx.fillStyle = '#00ffcc';
+    ctx.font = `bold ${22 + (60 - trickTimer)/3}px Arial`;
+    ctx.textAlign = 'center';
+    ctx.fillText(trickMsg, 400, 160);
+    ctx.textAlign = 'left';
+    ctx.globalAlpha = 1;
+  }
+
+  // Wave boost indicator
+  let wy = getWaveY(surfer.x);
+  let onCrest = surfer.y < wy - 10;
+  if (onCrest) {
+    ctx.fillStyle = 'rgba(0,255,180,0.8)';
+    ctx.font = 'bold 13px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('🌊 CREST — Press Z for TRICK!', 400, 430);
+    ctx.textAlign = 'left';
+  }
+}
+
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(0, 0, 800, 480);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ff5252';
+  ctx.font = 'bold 54px Arial';
+  ctx.fillText('WIPED OUT!', 400, 180);
+  ctx.fillStyle = '#fff';
+  ctx.font = '26px Arial';
+  ctx.fillText(`Final Score: ${score.toLocaleString()}`, 400, 230);
+  ctx.fillStyle = '#ffd700';
+  ctx.fillText(`Best: ${highScore.toLocaleString()}`, 400, 265);
+  ctx.fillStyle = '#00d4ff';
+  ctx.font = '20px Arial';
+  ctx.fillText('Press SPACE or click to play again', 400, 330);
+  ctx.textAlign = 'left';
+}
+
+function drawStartScreen() {
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(0, 0, 800, 480);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#00d4ff';
+  ctx.font = 'bold 52px Arial';
+  ctx.fillText('🌊 SURF SIMULATOR', 400, 170);
+  ctx.fillStyle = '#fff';
+  ctx.font = '22px Arial';
+  ctx.fillText('Ride waves · Collect stars · Pull tricks', 400, 220);
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 20px Arial';
+  ctx.fillText('Press SPACE or click to start!', 400, 310);
+  ctx.textAlign = 'left';
+}
+
+function reset() {
+  score = 0; combo = 0; lives = 3; gameOver = false;
+  obstacles = []; stars = []; particles = [];
+  surfer.x = 150; surfer.y = 300; surfer.vy = 0; surfer.vx = 0;
+  surfer.jumping = false; surfer.trickCooldown = 0;
+  waveOffset = 0; difficulty = 1; waveSpeed = 1.8;
+  obstacleTimer = 0; starTimer = 0;
+  trickMsg = ''; trickTimer = 0; comboTimer = 0;
+}
+
+function update() {
+  if (!gameStarted || gameOver) return;
+
+  wave_time++;
+  waveOffset += waveSpeed * 0.015;
+  waveSpeed = 1.8 + difficulty * 0.4;
+  difficulty = 1 + wave_time / 600;
+  waveAmplitude = Math.min(80, 55 + difficulty * 5);
+
+  // Passive score
+  if (wave_time % 10 === 0) score += combo > 0 ? 2 * combo : 1;
+
+  // Surfer movement
+  if (keys['ArrowLeft'] || keys['a']) surfer.x -= 3.5;
+  if (keys['ArrowRight'] || keys['d']) surfer.x += 3;
+  if (keys['ArrowUp'] || keys['w']) { surfer.vy -= 0.6; }
+  if (keys['ArrowDown'] || keys['s']) { surfer.vy += 0.5; }
+
+  surfer.x = Math.max(30, Math.min(770, surfer.x));
+
+  // Gravity / wave following
+  let waveY = getWaveY(surfer.x);
+  surfer.y += surfer.vy;
+  surfer.vy += 0.4; // gravity
+
+  // Land on wave
+  if (surfer.y >= waveY - 10) {
+    surfer.y = waveY - 10;
+    surfer.vy = 0;
+    surfer.onWave = true;
+    surfer.jumping = false;
+    surfer.canTrick = true;
+  } else {
+    surfer.onWave = false;
+  }
+
+  // Jump
+  if ((keys[' '] || keys['ArrowUp']) && surfer.onWave) {
+    surfer.vy = -9;
+    surfer.jumping = true;
+    surfer.onWave = false;
+    spawnParticle(surfer.x, surfer.y + 20, '#29b6f6');
+  }
+
+  // Trick
+  if ((keys['z'] || keys['Z']) && surfer.canTrick && surfer.trickCooldown <= 0 && surfer.y < waveY - 5) {
+    let pts = 150 * combo || 150;
+    score += pts;
+    combo++;
+    comboTimer = 90;
+    trickMsg = tricks[Math.floor(Math.random() * tricks.length)] + ` +${pts}`;
+    trickTimer = 60;
+    surfer.trickCooldown = 45;
+    surfer.canTrick = false;
+    spawnParticle(surfer.x, surfer.y, '#00ffcc');
+  }
+  if (surfer.trickCooldown > 0) surfer.trickCooldown--;
+  if (trickTimer > 0) trickTimer--;
+  if (comboTimer > 0) comboTimer--; else combo = 0;
+
+  // Wipeout if too far below wave
+  if (surfer.y > waveY + 60) {
+    spawnParticle(surfer.x, surfer.y, '#ff5252');
+    lives--;
+    surfer.y = waveY - 10;
+    surfer.vy = -6;
+    combo = 0;
+    if (lives <= 0) { gameOver = true; highScore = Math.max(highScore, score); }
+  }
+
+  // Obstacles
+  obstacleTimer++;
+  let spawnInterval = Math.max(60, 180 - difficulty * 30);
+  if (obstacleTimer >= spawnInterval) { spawnObstacle(); obstacleTimer = 0; }
+  obstacles.forEach(obs => {
+    obs.x -= waveSpeed * 2.5;
+    obs.y = getWaveY(obs.x) - obs.h + 5;
+  });
+  obstacles = obstacles.filter(o => o.x > -50);
+
+  // Stars
+  starTimer++;
+  if (starTimer >= 120) { spawnStar(); starTimer = 0; }
+  stars.forEach(s => { s.x -= waveSpeed * 2.5; });
+  stars = stars.filter(s => s.x > -30 && !s.collected);
+
+  // Collision — stars
+  stars.forEach(s => {
+    let dx = surfer.x - s.x, dy = (surfer.y - 10) - s.y;
+    if (Math.sqrt(dx*dx + dy*dy) < s.r + 14) {
+      s.collected = true;
+      let pts = 50 * (combo || 1);
+      score += pts;
+      combo++;
+      comboTimer = 90;
+      trickMsg = `⭐ Star! +${pts}`;
+      trickTimer = 40;
+      spawnParticle(s.x, s.y, '#ffeb3b');
+    }
+  });
+
+  // Collision — obstacles
+  obstacles.forEach(obs => {
+    let sx = surfer.x, sy = surfer.y;
+    if (sx > obs.x - obs.w - 10 && sx < obs.x + 10 && sy > obs.y - obs.h - 10 && sy < obs.y + 15) {
+      spawnParticle(surfer.x, surfer.y, '#ff5252');
+      lives--;
+      combo = 0;
+      surfer.vy = -8;
+      obs.x = -100;
+      trickMsg = '💥 HIT!';
+      trickTimer = 40;
+      if (lives <= 0) { gameOver = true; highScore = Math.max(highScore, score); }
+    }
+  });
+
+  // Particles
+  particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--; });
+  particles = particles.filter(p => p.life > 0);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 800, 480);
+  drawBackground();
+  drawWave();
+  stars.forEach(drawStar);
+  obstacles.forEach(drawObstacle);
+  drawSurfer();
+  drawParticles();
+  if (gameStarted && !gameOver) drawHUD();
+  if (gameOver) drawGameOver();
+  if (!gameStarted) drawStartScreen();
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// Input: start / restart
+document.addEventListener('keydown', e => {
+  if (e.key === ' ') {
+    if (!gameStarted) { gameStarted = true; reset(); }
+    else if (gameOver) reset();
+  }
+});
+canvas.addEventListener('click', () => {
+  if (!gameStarted) { gameStarted = true; reset(); }
+  else if (gameOver) reset();
+});
+
+loop();
+</script>
+</body>
+</html>
